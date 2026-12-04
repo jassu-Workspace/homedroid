@@ -3,6 +3,12 @@
 What changed in each Homedroid release, newest first. Each release also has fuller notes in
 [`docs/releases`](docs/releases) and on the [releases page](https://github.com/sudiptacmd/homedroid/releases).
 
+## Unreleased
+
+- **CPU quota:** Settings → CPU quota can cap how much CPU a phone's apps use, pause them below a
+  battery level or above a temperature, and follow a weekly schedule. Off by default. See
+  [the guide](docs/guides/quota.md).
+
 ## 0.9.7 beta
 
 - **Apps and Modules:** Search by name or ID. The Android app library and web dashboard sort their
