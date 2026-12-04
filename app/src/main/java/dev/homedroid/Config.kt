@@ -1,6 +1,7 @@
 package dev.homedroid
 
 import android.content.Context
+import org.json.JSONObject
 
 /** User settings, persisted in private SharedPreferences. */
 class Config(ctx: Context) {
@@ -40,6 +41,13 @@ class Config(ctx: Context) {
     var standbyMinutes: Int
         get() = prefs.getInt("standby_minutes", BurnIn.DEFAULT_MINUTES).coerceIn(1, 60)
         set(v) = prefs.edit().putInt("standby_minutes", v.coerceIn(1, 60)).apply()
+
+    /** CPU quota rules (see [QuotaCore]); anything unreadable falls back to the defaults, which are off. */
+    var quotaRules: QuotaCore.Rules
+        get() = prefs.getString("quota", null)?.let { s ->
+            try { QuotaCore.parseRules(JSONObject(s)).getOrNull() } catch (_: Exception) { null }
+        } ?: QuotaCore.Rules.DEFAULT
+        set(v) = prefs.edit().putString("quota", v.toJson().toString()).apply()
 
     var cameraEnabled: Boolean
         get() = prefs.getBoolean("camera", false)

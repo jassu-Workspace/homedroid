@@ -48,6 +48,11 @@ class ServerService : Service() {
 
         val running get() = supervisor != null
 
+        /** Holds the daemons back to the CPU quota; null while the service is off. */
+        @Volatile
+        var quota: QuotaGovernor? = null
+            private set
+
         /** Includes startup/restarts, while the supervisor may be temporarily absent. */
         @Volatile var active = false
             private set
@@ -160,6 +165,7 @@ class ServerService : Service() {
             }
         }
         current = this
+        quota = QuotaGovernor(this, Config(this)).also { it.start(scheduler) }
         scheduler.scheduleWithFixedDelay(::checkAutoDeploys, AUTO_DEPLOY_MINUTES, AUTO_DEPLOY_MINUTES, TimeUnit.MINUTES)
         // Phones joining or leaving change the balancer's upstreams.
         scheduler.scheduleWithFixedDelay({ runCatching { DeployOps(this, Paths(this)).refreshBalancer() } }, 1, AUTO_DEPLOY_MINUTES, TimeUnit.MINUTES)
@@ -203,6 +209,9 @@ class ServerService : Service() {
         DockLauncher.unregister(this)
         active = false
         if (current === this) current = null
+        // Before the daemons stop: a paused one would ignore the stop.
+        quota?.stop()
+        quota = null
         try {
             worker.submit(::shutdown).get(10, TimeUnit.SECONDS)
         } catch (_: Exception) {
@@ -232,7 +241,10 @@ class ServerService : Service() {
         if (alpine.installed) paths.writeShellRc(alpine.shellCommand(), alpine.shellPrefix())
         else paths.writeShellRc(null, null)
         val cfg = Config(this)
-        supervisor = Supervisor(paths, Services.enabled(this, paths, cfg)).also { it.start() }
+        supervisor = Supervisor(paths, Services.enabled(this, paths, cfg)).also { sv ->
+            quota?.let { sv.setMode(it.mode()) }
+            sv.start()
+        }
         // tailscaled keeps its own state, but settings changed while it was off still need applying.
         if (cfg.tailscaleEnabled) Thread({ Tailscale(paths, cfg).apply() }, "tailscale-up").apply { isDaemon = true; start() }
     }

@@ -224,6 +224,12 @@ class QuotaCoreTest {
         assertEquals(rules, QuotaCore.parseRules(rules.toJson()).getOrThrow())
     }
 
+    @Test fun calendarDaysMapToMondayZero() {
+        assertEquals(0, QuotaCore.dayIndex(java.util.Calendar.MONDAY))
+        assertEquals(5, QuotaCore.dayIndex(java.util.Calendar.SATURDAY))
+        assertEquals(6, QuotaCore.dayIndex(java.util.Calendar.SUNDAY))
+    }
+
     // --- measuring ---
 
     @Test fun shareIsAPercentOfAllCores() {

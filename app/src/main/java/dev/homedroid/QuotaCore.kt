@@ -176,6 +176,9 @@ object QuotaCore {
 
     private fun clock(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
 
+    /** Monday 0 to Sunday 6, from java.util.Calendar's Sunday 1 to Saturday 7. */
+    fun dayIndex(calendarDayOfWeek: Int): Int = (calendarDayOfWeek + 5) % 7
+
     // --- measuring ------------------------------------------------------------------------
 
     /** CPU used between two readings of a group's tick count, as a percent of all [cores]. */
