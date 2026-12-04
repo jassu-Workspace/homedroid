@@ -311,3 +311,60 @@ test('Vaultwarden setup guide renders all steps and module card shows Setup guid
   assert.doesNotMatch(card, />.*Open</);
   assert.match(modCtx.exports.modCard(jfApp), />.*Open</);
 });
+function quotaContext(api) {
+  const elements = new Map();
+  const el = s => { if (!elements.has(s)) elements.set(s, {textContent: '', value: '', checked: false, disabled: false}); return elements.get(s); };
+  const start = script.indexOf('// ---- CPU quota');
+  assert.ok(start > 0, 'CPU quota section marker');
+  const end = script.indexOf('// ---- ', start + 10);
+  const context = vm.createContext({$: el, api});
+  vm.runInContext(script.slice(start, end), context);
+  return {context, el};
+}
+test('quota schedule text parses to windows and back, and rejects what the phone would reject', () => {
+  const {context} = quotaContext(async () => ({}));
+  const parse = t => vm.runInContext(`JSON.stringify(parseQuotaWindows(${JSON.stringify(t)}))`, context);
+  assert.equal(parse('Mon-Fri 09:00-17:00'), '[{"days":[0,1,2,3,4],"start":"09:00","end":"17:00"}]');
+  assert.equal(parse('Sat,Sun 22:00-06:00\n\n  Wed 9:30-24:00  '), '[{"days":[5,6],"start":"22:00","end":"06:00"},{"days":[2],"start":"09:30","end":"24:00"}]');
+  assert.equal(parse('Fri-Mon 22:00-06:00'), '[{"days":[0,4,5,6],"start":"22:00","end":"06:00"}]', 'a range may wrap past Sunday');
+  assert.equal(parse(''), '[]');
+  for (const bad of ['Funday 09:00-17:00', 'Mon 9am-5pm', 'Mon', '09:00-17:00', 'Mon-Fri 09:00']) {
+    assert.throws(() => vm.runInContext(`parseQuotaWindows(${JSON.stringify(bad)})`, context), /Use: Mon-Fri 09:00-17:00/, bad);
+  }
+  const back = vm.runInContext('quotaWindowsText([{days:[0,1,4],start:"22:00",end:"06:00"},{days:[5,6],start:"00:00",end:"24:00"}])', context);
+  assert.equal(back, 'Mon,Tue,Fri 22:00-06:00\nSat,Sun 00:00-24:00');
+});
+test('quota status text names every mode', () => {
+  const {context} = quotaContext(async () => ({}));
+  const text = q => vm.runInContext(`quotaStatusText(${JSON.stringify(q)})`, context);
+  assert.equal(text({mode: {name: 'run', reason: 'Quota is off'}, sharePercent: null}), 'Quota is off');
+  assert.equal(text({mode: {name: 'nice', level: 19}, sharePercent: 33.4}), 'Lower priority (nice 19) · apps use 33% of the CPU');
+  assert.equal(text({mode: {name: 'duty', runMs: 100, stopMs: 100}, sharePercent: 40}), 'Pausing briefly to hold the cap (runs 100 of 200 ms) · apps use 40% of the CPU');
+  assert.equal(text({mode: {name: 'pause', reason: 'Battery 12%'}, sharePercent: 0}), 'Paused: Battery 12% · apps use 0% of the CPU');
+});
+test('quota form posts every field, shows the phone\'s error, and keeps what was typed', async () => {
+  const calls = [];
+  let reply = {ok: true};
+  const {context, el} = quotaContext(async (path, opts) => {
+    calls.push({path, opts});
+    if (opts?.method === 'POST' && reply.error) throw new Error(reply.error);
+    return {mode: {name: 'nice', level: 19}, sharePercent: 20, rules: {enabled: true, capPercent: 40, minBattery: 25, onlyCharging: true, maxTempC: 50, windows: []}, samples: []};
+  });
+  el('#quotaEnabled').checked = true; el('#quotaCap').value = '40'; el('#quotaMinBattery').value = '25';
+  el('#quotaMaxTemp').value = '50'; el('#quotaOnlyCharging').checked = true; el('#quotaWindows').value = 'Mon-Fri 22:00-06:00';
+  await vm.runInContext('saveQuota()', context);
+  const post = calls.find(c => c.opts?.method === 'POST');
+  assert.equal(post.path, 'quota');
+  assert.deepEqual(JSON.parse(JSON.stringify(post.opts.body)), {enabled: true, capPercent: 40, minBattery: 25, onlyCharging: true, maxTempC: 50, windows: [{days: [0, 1, 2, 3, 4], start: '22:00', end: '06:00'}]});
+  assert.equal(el('#quotaMessage').textContent, 'Quota saved'); assert.equal(el('#saveQuota').disabled, false);
+  reply = {error: 'capPercent must be a whole number from 10 to 100'};
+  el('#quotaCap').value = '5';
+  await vm.runInContext('saveQuota()', context);
+  assert.equal(el('#quotaMessage').textContent, 'capPercent must be a whole number from 10 to 100');
+  assert.equal(el('#quotaCap').value, '5', 'the typed value stays');
+  assert.equal(el('#saveQuota').disabled, false);
+  el('#quotaWindows').value = 'nonsense';
+  const before = calls.length;
+  await vm.runInContext('saveQuota()', context);
+  assert.match(el('#quotaMessage').textContent, /Use: Mon-Fri 09:00-17:00/); assert.equal(calls.length, before, 'nothing is sent for text that cannot be read');
+});

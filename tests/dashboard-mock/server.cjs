@@ -399,6 +399,7 @@ function createMockServer({log = console.warn, jobStepMs = 350, delayMs = 800} =
       if (views[action]) { if (action === 'update' && url.searchParams.has('refresh')) p.update.checkedAt = Math.floor(Date.now() / 1000); return send(res, views[action](p)); }
     }
     if (method === 'POST' && action === 'settings') return saveSettings(p, b, req, res);
+    if (action === 'quota') { if (method === 'POST') { p.quota = F.parseQuota(b); return send(res, ok); } if (method === 'GET') return send(res, F.quotaJson(p)); }
     if (method === 'POST' && action === 'modules/check-updates') {
       if (p.job.running) fail(409, 'another install is running');
       if (!p.updateChecking) {

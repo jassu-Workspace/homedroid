@@ -28,7 +28,7 @@ test('mock serves CSP dashboard/vendor assets, login cookies, and explicit unkno
 });
 test('mock reads every dashboard page with Kotlin-shaped fixtures and independent phones', async t => {
   const f = await fixture(t);
-  for (const route of ['status', 'overview', 'settings', 'modules', 'deploys', 'services', 'job', 'files', 'files/media', 'files/transfers', 'ssh/keys', 'ssh/sessions', 'ssh/history', 'ai', 'ai/routines', 'ai/briefs', 'network', 'network/enabled', 'camera', 'camera/audio', 'cluster', 'wol', 'update', 'tailscale']) {
+  for (const route of ['status', 'overview', 'settings', 'modules', 'deploys', 'services', 'job', 'files', 'files/media', 'files/transfers', 'ssh/keys', 'ssh/sessions', 'ssh/history', 'ai', 'ai/routines', 'ai/briefs', 'network', 'network/enabled', 'camera', 'camera/audio', 'cluster', 'wol', 'update', 'tailscale', 'quota']) {
     const r = await f.request(route); assert.equal(r.status, 200, route); assert.ok(r.data, route);
   }
   const overview = (await f.request('overview')).data;
@@ -52,6 +52,31 @@ test('mock validates and persists SSH/DNS settings, including server errors and 
   assert.equal((await f.request('settings', 'POST', {password: 'new-demo-password', currentPassword: 'wrong'})).status, 403);
   const changed = await f.request('settings', 'POST', {password: 'new-demo-password', currentPassword: 'demo'}); assert.equal(changed.status, 200); assert.ok(changed.headers.get('set-cookie'));
   assert.equal((await f.request('status')).status, 401);
+});
+test('quota GET shows the mode, the rules and an hour of readings; POST validates and persists', async t => {
+  const f = await fixture(t);
+  const first = (await f.request('quota')).data;
+  assert.equal(first.rules.enabled, false); assert.equal(first.mode.name, 'run'); assert.equal(first.samples.length, 12);
+  assert.ok(first.samples.every(s => typeof s.t === 'number' && typeof s.mode === 'string'));
+  const good = {enabled: true, capPercent: 40, minBattery: 25, onlyCharging: true, maxTempC: 50, windows: [{days: [0, 1], start: '22:00', end: '06:00'}]};
+  assert.equal((await f.request('quota', 'POST', good)).status, 200);
+  const saved = (await f.request('quota')).data;
+  assert.deepEqual(saved.rules, good); assert.equal(saved.mode.name, 'nice'); assert.equal(saved.mode.level, 19);
+  const bad = [{capPercent: 0}, {capPercent: 9}, {capPercent: 101}, {capPercent: 'abc'}, {capPercent: '35'}, {capPercent: 35.5}, {capPercent: true},
+    {minBattery: 101}, {minBattery: -1}, {maxTempC: 39}, {maxTempC: 61}, {enabled: 'yes'}, {onlyCharging: 1}, {windows: 'always'},
+    {windows: [{days: [], start: '09:00', end: '17:00'}]}, {windows: [{days: [7], start: '09:00', end: '17:00'}]},
+    {windows: [{days: [0], start: '09:00', end: '09:00'}]}, {windows: [{days: [0], start: '09:60', end: '17:00'}]},
+    {windows: [{days: [0], start: '24:00', end: '06:00'}]}, {windows: [{days: [0], start: '9am', end: '17:00'}]}];
+  for (const body of bad) {
+    const r = await f.request('quota', 'POST', body);
+    assert.equal(r.status, 400, JSON.stringify(body)); assert.ok(r.data.error);
+    assert.deepEqual((await f.request('quota')).data.rules, good, 'a rejected change keeps the saved rules');
+  }
+  assert.equal((await f.request('quota', 'POST', {windows: [{days: [0], start: '18:00', end: '24:00'}]})).status, 200);
+  assert.equal((await f.request('quota')).data.rules.capPercent, 35, 'a POST replaces the rules, so missing fields take the defaults');
+  assert.equal((await f.request('quota')).data.rules.enabled, false);
+  const {members} = (await f.request('cluster')).data;
+  assert.equal((await f.request(`nodes/${members[0].id}/quota`)).data.rules.enabled, false, 'each phone keeps its own rules');
 });
 test('module update shares the install progress job and rejects overlapping work', async t => {
   const f = await fixture(t);

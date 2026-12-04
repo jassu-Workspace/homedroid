@@ -1403,6 +1403,20 @@ textarea.pem { min-height: 130px; resize: vertical; white-space: pre; overflow: 
         <div class="row ipcam-actions"><button class="btn primary" id="saveSettings" type="submit">Save settings</button></div>
         <div id="settingsMessage" role="status"></div>
       </form>
+      <h2>CPU quota</h2>
+      <form class="card pad ipcam-stack" id="quotaForm">
+        <label class="check"><input id="quotaEnabled" type="checkbox" style="width:auto"> Limit how much CPU this phone's apps use</label>
+        <div class="ai-row">
+          <label class="field">CPU cap (%)<input id="quotaCap" type="number" min="10" max="100" step="1" required aria-describedby="quotaCapHelp"><span class="hint" id="quotaCapHelp">10–100. Apps get a lower priority first and are paused briefly if they still use more. SSH, the web server and tunnels are never limited.</span></label>
+          <label class="field">Pause below battery (%)<input id="quotaMinBattery" type="number" min="0" max="100" step="1" required><span class="hint">Ignored while charging.</span></label>
+          <label class="field">Pause above battery temperature (°C)<input id="quotaMaxTemp" type="number" min="40" max="60" step="1" required><span class="hint">40–60.</span></label>
+        </div>
+        <label class="check"><input id="quotaOnlyCharging" type="checkbox" style="width:auto"> Only work while charging</label>
+        <label class="field">Schedule<textarea id="quotaWindows" rows="3" placeholder="Empty means all day. Example: Mon-Fri 22:00-06:00" spellcheck="false" autocomplete="off" aria-describedby="quotaWindowsHelp"></textarea><span class="hint" id="quotaWindowsHelp">One window per line: days, then times, like Mon-Fri 22:00-06:00 or Sat,Sun 00:00-24:00. Outside every window, on low battery or when hot, the phone pauses its apps and deployments.</span></label>
+        <div class="hint" id="quotaStatus" role="status"></div>
+        <div class="row ipcam-actions"><button class="btn primary" id="saveQuota" type="submit">Save quota</button></div>
+        <div id="quotaMessage" role="status"></div>
+      </form>
       <h2>Appearance</h2>
       <div class="card pad ipcam-stack" id="appearanceBox">
         <div class="row"><div class="grow"><div style="font-weight:600" data-appear-summary>Theme, layout and fonts</div><div class="hint">Layouts, 13 themes, fonts, widgets and OLED burn-in care. Saved on this phone, so every browser gets the same look.</div></div>
@@ -7417,6 +7431,7 @@ const settingsDirty = new Set();
 $('#settingsForm').oninput = e => { if (e.target.id) settingsDirty.add(e.target.id); };
 async function renderSettings() {
   renderUpdate();
+  renderQuota();
   if (settingsLoaded) return;
   try {
     const data = await api('settings');
@@ -7444,6 +7459,59 @@ $('#settingsForm').onsubmit = async e => {
   } catch (err) { $('#settingsMessage').textContent = err.message; }
   finally { $('#saveSettings').disabled = false; }
 };
+
+// ---- CPU quota -------------------------------------------------------------------------
+const QUOTA_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+/** "Mon-Fri 22:00-06:00" lines to the windows the phone takes; a day range may wrap (Fri-Mon). */
+function parseQuotaWindows(text) {
+  return text.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+    const m = /^([A-Za-z,\s-]+?)\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$/.exec(line);
+    const fail = () => new Error(`Cannot read "${line}". Use: Mon-Fri 09:00-17:00`);
+    if (!m) throw fail();
+    const days = new Set();
+    for (const part of m[1].split(',').map(x => x.trim()).filter(Boolean)) {
+      const [a, b = a] = part.split('-').map(x => QUOTA_DAYS.findIndex(d => d.toLowerCase() === x.trim().toLowerCase()));
+      if (a < 0 || b < 0) throw fail();
+      for (let d = a; ; d = (d + 1) % 7) { days.add(d); if (d === b) break; }
+    }
+    if (!days.size) throw fail();
+    return {days: [...days].sort((x, y) => x - y), start: m[2].padStart(5, '0'), end: m[3].padStart(5, '0')};
+  });
+}
+function quotaWindowsText(windows) {
+  return windows.map(w => `${QUOTA_DAYS.filter((_, i) => w.days.includes(i)).join(',')} ${w.start}-${w.end}`).join('\n');
+}
+function quotaStatusText(q) {
+  const m = q.mode, share = q.sharePercent == null ? '' : ` · apps use ${Math.round(q.sharePercent)}% of the CPU`;
+  const text = m.name === 'nice' ? `Lower priority (nice ${m.level})`
+    : m.name === 'duty' ? `Pausing briefly to hold the cap (runs ${m.runMs} of ${m.runMs + m.stopMs} ms)`
+    : m.name === 'pause' ? `Paused: ${m.reason}` : (m.reason || 'Running normally');
+  return text + share;
+}
+const quotaDirty = new Set();
+$('#quotaForm').oninput = e => { if (e.target.id) quotaDirty.add(e.target.id); };
+async function renderQuota() {
+  try {
+    const q = await api('quota'), r = q.rules;
+    if (!quotaDirty.size) {
+      $('#quotaEnabled').checked = r.enabled; $('#quotaCap').value = r.capPercent; $('#quotaMinBattery').value = r.minBattery;
+      $('#quotaMaxTemp').value = r.maxTempC; $('#quotaOnlyCharging').checked = r.onlyCharging; $('#quotaWindows').value = quotaWindowsText(r.windows);
+    }
+    $('#quotaStatus').textContent = quotaStatusText(q);
+  } catch (e) { $('#quotaStatus').textContent = e.message; }
+}
+async function saveQuota() {
+  let windows;
+  try { windows = parseQuotaWindows($('#quotaWindows').value); } catch (e) { $('#quotaMessage').textContent = e.message; return; }
+  $('#saveQuota').disabled = true;
+  try {
+    await api('quota', {method: 'POST', body: {enabled: $('#quotaEnabled').checked, capPercent: Number($('#quotaCap').value), minBattery: Number($('#quotaMinBattery').value),
+      onlyCharging: $('#quotaOnlyCharging').checked, maxTempC: Number($('#quotaMaxTemp').value), windows}});
+    quotaDirty.clear(); $('#quotaMessage').textContent = 'Quota saved'; await renderQuota();
+  } catch (e) { $('#quotaMessage').textContent = e.message; }
+  finally { $('#saveQuota').disabled = false; }
+}
+$('#quotaForm').onsubmit = e => { e.preventDefault(); saveQuota(); };
 
 // ---- App updates -----------------------------------------------------------------------
 let update = null, updateTimer = 0, updateVersion = null, waitingForUpdate = false;

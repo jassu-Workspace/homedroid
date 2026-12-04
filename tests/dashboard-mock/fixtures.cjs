@@ -115,6 +115,7 @@ function createPhone({id, name, model, ips, variant = 'self', online = true, and
     storageTotalMb: 228_000, storageFreeMb: self ? 93_760 : 140_200,
     metrics: {cpu: 6, cpuTemp: 41, batteryTemp: 33.5, rx: 42_000, tx: 9_000, cores: 8},
     autostart: true, sshPort: 8022, appsDns: '',
+    quota: {enabled: false, capPercent: 35, minBattery: 20, onlyCharging: false, maxTempC: 45, windows: []},
     cameraEnabled: true, wolEnabled: self, solverEnabled: false,
     core: {ssh: true, web: true, tunnel: false, tailscale: self},
     tunnelToken: '',
@@ -360,6 +361,36 @@ function deployJson(p, x, withState = true) {
 }
 const deploys = p => p.deploys.map(x => deployJson(p, x));
 
+// Mirrors QuotaCore.parseRules: the same ranges and messages, replacing every field.
+const QUOTA_DEFAULT = {enabled: false, capPercent: 35, minBattery: 20, onlyCharging: false, maxTempC: 45, windows: []};
+function parseQuota(b) {
+  const bad = m => { throw Object.assign(new Error(m), {code: 400}); };
+  const bool = k => (k in b ? (typeof b[k] === 'boolean' ? b[k] : bad(`${k} must be true or false`)) : QUOTA_DEFAULT[k]);
+  const int = (k, lo, hi) => (k in b ? (Number.isInteger(b[k]) && b[k] >= lo && b[k] <= hi ? b[k] : bad(`${k} must be a whole number from ${lo} to ${hi}`)) : QUOTA_DEFAULT[k]);
+  const clock = (v, allow24) => {
+    const m = typeof v === 'string' && /^(\d{1,2}):(\d{2})$/.exec(v);
+    const total = m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+    if (!m || Number(m[2]) > 59 || total > (allow24 ? 1440 : 1439)) bad('window times look like 09:30');
+    return total;
+  };
+  const windows = !('windows' in b) ? [] : !Array.isArray(b.windows) ? bad('windows must be a list') : b.windows.map(w => {
+    if (!w || typeof w !== 'object' || Array.isArray(w)) bad('each window must be an object');
+    if (!Array.isArray(w.days) || !w.days.length || w.days.some(d => !Number.isInteger(d) || d < 0 || d > 6)) bad('window days must be 0 (Monday) to 6 (Sunday)');
+    const start = clock(w.start, false), end = clock(w.end, true);
+    if (start === end) bad('a window must start and end at different times');
+    return {days: [...new Set(w.days)].sort((x, y) => x - y), start: w.start.padStart(5, '0'), end: w.end.padStart(5, '0')};
+  });
+  return {enabled: bool('enabled'), capPercent: int('capPercent', 10, 100), minBattery: int('minBattery', 0, 100), onlyCharging: bool('onlyCharging'), maxTempC: int('maxTempC', 40, 60), windows};
+}
+const quotaJson = p => {
+  const q = p.quota;
+  const mode = !q.enabled || q.capPercent >= 100 ? {name: 'run', reason: q.enabled ? 'No cap' : 'Quota is off'}
+    : {name: 'nice', reason: 'Lower priority', level: Math.min(19, Math.max(1, Math.round(19 * (100 - q.capPercent) / 60)))};
+  const t = now();
+  const samples = Array.from({length: 12}, (_, i) => ({t: t - (11 - i) * 5000, share: q.enabled ? 30 + (i % 4) * 2 : 4 + (i % 3), mode: mode.name}));
+  return {mode, sharePercent: samples[11].share, rules: q, samples};
+};
+
 const settings = p => ({autostart: p.autostart, cameraEnabled: p.cameraEnabled, wolEnabled: p.wolEnabled, dashboardPort: 8800, sshPort: p.sshPort, appsDns: p.appsDns, webPort: 8080});
 
 const LOG_LINES = {
@@ -555,6 +586,7 @@ function macroLooks() {
 }
 
 module.exports = {
+  parseQuota, quotaJson,
   MACRO_ASSET_IDS, macroAssets, macroLooks,
   ASSETS, VERSION, CORE, AI_CATALOG, now, rand, pick, hex, clamp,
   createPhone, createCluster, startJob, installLines, bump, walk, treeSize,
