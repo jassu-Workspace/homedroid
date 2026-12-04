@@ -201,6 +201,7 @@ class Dashboard(private val ctx: Context) {
             seg.firstOrNull() == "ddns" -> ddns.handle(r, seg.drop(1))
             seg.firstOrNull() == "domains" -> domains.handle(r, seg.drop(1))
             seg.firstOrNull() == "firewall" -> firewall.handle(r, seg.drop(1))
+            seg == listOf("quota") -> quotaRoute(r)
             seg.firstOrNull() == "ui" && seg.getOrNull(1) == "prefs" -> uiPrefs.handle(r, seg.drop(2))
             r.method == "GET" && seg == listOf("status") -> Response.json(status())
             // Everything the overview shows, in one request instead of four.
@@ -650,6 +651,22 @@ class Dashboard(private val ctx: Context) {
         body.optString("authKey").trim().takeIf { it.isNotEmpty() }?.let { cfg.tailscaleAuthKey = it }
         if (body.optBoolean("clearAuthKey")) cfg.tailscaleAuthKey = ""
         return null
+    }
+
+    /** GET: the CPU quota's mode, rules and last hour of readings. POST: replaces the rules; a bad value changes nothing. */
+    private fun quotaRoute(r: Request): Response {
+        val quota = ServerService.quota ?: return Response.error(503, "Start the server first")
+        return when (r.method) {
+            "GET" -> Response.json(quota.snapshot())
+            "POST" -> {
+                val body = try { r.json() } catch (_: Exception) { return Response.error(400, "Send the quota settings as a JSON object") }
+                QuotaCore.parseRules(body).fold(
+                    { quota.setRules(it); Response.ok() },
+                    { Response.error(400, it.message ?: "Invalid quota settings") },
+                )
+            }
+            else -> Response.error(404, "no such endpoint")
+        }
     }
 
     private fun settings() = JSONObject().put("autostart", cfg.autostart).put("cameraEnabled", cfg.cameraEnabled).put("wolEnabled", cfg.wolEnabled)
