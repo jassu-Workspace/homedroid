@@ -23,10 +23,38 @@ class CameraHardwareTest : Instrumentation() {
         try {
             testDashboardAuthProtectsEveryCameraRoute()
             testNativeDaemonsAndSshDeadline()
+            testQuotaPrimitives()
             testContinuousMonitoringAndPlayableBoundedMotionClips()
             finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\nDashboard auth and native runtime checks passed\nOK (1 camera hardware test)\n") })
         } catch (e: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", e.stackTraceToString()) })
+        }
+    }
+    /** Fields of /proc/<pid>/stat after the command name: [0] state, ..., [16] nice. Null if the process is gone. */
+    private fun procFields(pid: Int): List<String>? = try {
+        File("/proc/$pid/stat").readText().let { it.substring(it.lastIndexOf(')') + 1).trim().split(' ') }
+    } catch (_: Exception) { null }
+
+    /** Phase 0 probe for the quota engine: can the app renice its own daemon's threads and stop/resume its group? */
+    private fun testQuotaPrimitives() {
+        val p = ProcessBuilder(Setsid.prefix + listOf("/system/bin/sh", "-c", "while :; do :; done")).redirectErrorStream(true).start()
+        p.outputStream.close()
+        val pid = Regex("""pid=(\d+)""").find(p.toString())!!.groupValues[1].toInt()
+        val group = Setsid.groupOf(pid)
+        try {
+            Thread.sleep(300)
+            val tids = File("/proc/$group/task").list()!!.map { it.toInt() }
+            for (tid in tids) android.os.Process.setThreadPriority(tid, 19)
+            assertEquals("niced thread", "19", procFields(group)!![16])
+            android.system.Os.kill(-group, android.system.OsConstants.SIGSTOP)
+            Thread.sleep(300)
+            assertEquals("stopped group state", "T", procFields(group)!![0])
+            android.system.Os.kill(-group, android.system.OsConstants.SIGCONT)
+            Thread.sleep(300)
+            assertTrue("resumed group state", procFields(group)!![0] != "T")
+        } finally {
+            try { android.system.Os.kill(-group, android.system.OsConstants.SIGKILL) } catch (_: Exception) {}
+            p.destroyForcibly()
         }
     }
     private fun assertEquals(expected: Any?, actual: Any?) = check(expected == actual) { "Expected $expected; actual $actual" }
