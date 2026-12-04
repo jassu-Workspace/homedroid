@@ -19,6 +19,13 @@ class SetsidTest {
         )
     }
 
+    @Test fun parsesCpuTicksAsUserPlusSystemTime() {
+        // After the name: state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime
+        val line = "200 (a (b) c) S 1 200 200 0 -1 4194560 1 0 0 0 120 30 0 0"
+        assertEquals(150L, Setsid.parseStat(line)!!.ticks)
+        assertEquals("short lines have no ticks yet", 0L, Setsid.parseStat("200 (caddy) S 100 200 200 0 -1 4194560 1 0 0 0")!!.ticks)
+    }
+
     @Test fun rejectsMalformedStat() {
         assertNull(Setsid.parseStat(""))
         assertNull(Setsid.parseStat("42 caddy S 1 2 3"))

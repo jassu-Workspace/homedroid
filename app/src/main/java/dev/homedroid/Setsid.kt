@@ -30,7 +30,8 @@ object Setsid {
     }
 
     /** /proc/<pid>/stat fields this needs. */
-    data class Stat(val ppid: Int, val pgrp: Int, val session: Int)
+    /** [ticks] is user plus system CPU time in clock ticks; 0 when the line is too short to hold it. */
+    data class Stat(val ppid: Int, val pgrp: Int, val session: Int, val ticks: Long = 0)
 
     /** Parses /proc/<pid>/stat; the command name may itself contain spaces and parentheses. */
     fun parseStat(text: String): Stat? {
@@ -42,7 +43,9 @@ object Setsid {
         val ppid = f[1].toIntOrNull() ?: return null
         val pgrp = f[2].toIntOrNull() ?: return null
         val session = f[3].toIntOrNull() ?: return null
-        return Stat(ppid, pgrp, session)
+        // f[11] utime, f[12] stime
+        val ticks = if (f.size > 12) (f[11].toLongOrNull() ?: 0) + (f[12].toLongOrNull() ?: 0) else 0
+        return Stat(ppid, pgrp, session, ticks)
     }
 
     /**
