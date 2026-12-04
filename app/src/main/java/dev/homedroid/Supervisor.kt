@@ -45,6 +45,8 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
         @Volatile private var restartRequested = false
         @Volatile private var mode: QuotaCore.Mode = QuotaCore.Mode.Run()
         @Volatile private var duty: Throttle.DutyCycle? = null
+        /** Whether a mode other than Run was ever applied; until then Run changes nothing, so a phone without a quota is left alone. */
+        private var touched = false
         private var priorityWarned = false
         private var thread: Thread? = null
 
@@ -52,7 +54,10 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
         @Synchronized fun apply(m: QuotaCore.Mode) {
             mode = m
             val g = pgid.takeIf { it > 0 } ?: return
-            if (spec.throttle == Throttle.Class.NONE) return
+            // A daemon on its way out must not be stopped again after release() resumed it.
+            if (stopping || spec.throttle == Throttle.Class.NONE) return
+            if (m is QuotaCore.Mode.Run && !touched) return
+            touched = m !is QuotaCore.Mode.Run
             when (m) {
                 is QuotaCore.Mode.Run -> { endDuty(); Throttle.resume(g); setNice(g, 0) }
                 is QuotaCore.Mode.Nice -> { endDuty(); Throttle.resume(g); setNice(g, m.level) }

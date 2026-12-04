@@ -46,6 +46,8 @@ class CameraHardwareTest : Instrumentation() {
             val tids = File("/proc/$group/task").list()!!.map { it.toInt() }
             for (tid in tids) android.os.Process.setThreadPriority(tid, 19)
             assertEquals("niced thread", "19", procFields(group)!![16])
+            for (tid in tids) android.os.Process.setThreadPriority(tid, 0)
+            assertEquals("priority restored", "0", procFields(group)!![16])
             android.system.Os.kill(-group, android.system.OsConstants.SIGSTOP)
             Thread.sleep(300)
             assertEquals("stopped group state", "T", procFields(group)!![0])

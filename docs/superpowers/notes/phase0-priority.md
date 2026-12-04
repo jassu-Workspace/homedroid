@@ -6,6 +6,7 @@ Status: **written, not run** (no device connected; 2026-12-04).
 starts a busy loop through `Setsid.prefix`, then checks on the device that:
 1. `android.os.Process.setThreadPriority(tid, 19)` on each thread of the daemon's group leaves `nice == 19`
    (`/proc/<pid>/stat`, field 19).
+   Then `setThreadPriority(tid, 0)` gives `nice == 0` again (the quota must be able to undo itself).
 2. `Os.kill(-group, SIGSTOP)` shows state `T`, and `SIGCONT` clears it.
 
 Run on a device (debug build, USB debugging on):
