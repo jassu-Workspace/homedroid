@@ -156,6 +156,8 @@ class ServerService : Service() {
         wifiLock = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "homedroid:server")
             .apply { setReferenceCounted(false); acquire() }
+        // Before launch(), which hands its mode to the first supervisor.
+        quota = QuotaGovernor(this, Config(this)).also { it.start(scheduler) }
         worker.execute(::launch)
         dashboard = Dashboard(this).also {
             try {
@@ -165,7 +167,6 @@ class ServerService : Service() {
             }
         }
         current = this
-        quota = QuotaGovernor(this, Config(this)).also { it.start(scheduler) }
         scheduler.scheduleWithFixedDelay(::checkAutoDeploys, AUTO_DEPLOY_MINUTES, AUTO_DEPLOY_MINUTES, TimeUnit.MINUTES)
         // Phones joining or leaving change the balancer's upstreams.
         scheduler.scheduleWithFixedDelay({ runCatching { DeployOps(this, Paths(this)).refreshBalancer() } }, 1, AUTO_DEPLOY_MINUTES, TimeUnit.MINUTES)
