@@ -5,20 +5,21 @@ Items marked **[call]** are the assistant's choices, not yet agreed. Everything 
 
 ## Intent
 Run the owner's own sites (portfolio, projects) and LLM gateways (software, not models) on spare Android
-devices: 3 phones and 1 tablet. Manage them from one cloud dashboard. Give each device a resource cap and
-rules. Write up the measured behaviour as a short research paper.
+devices. The design must work for any number of devices, from one to many. Manage them from one cloud dashboard. Give each device a resource cap and
+rules. Write up the measured behaviour as a research paper for alphaXiv (preprint), IEEE and other international conferences.
 
 ## Goals
 1. Host the owner's sites and gateways on Homedroid with no downtime the owner notices.
 2. A per-device cap (target 30-40% CPU), a schedule, and battery/thermal rules, enforced on unrooted Android.
-3. One cloud dashboard (free tier) that shows every device and changes its quota.
+3. One cloud dashboard (free tier) that shows every device and changes its quota, for 1 to N devices, with groups and fleet-wide policies.
 4. Measured results on real devices over a long real deployment (30 days or more).
 5. Optional: run an agent orchestrator (opencode / Gemini CLI) on a device, for testing only.
 
 ## Non-goals
 - Running other people's code. No tenants, billing or metering (dropped: owner's goal is own hosting + paper).
 - LLM inference as the main workload. The gateway forwards to cloud providers.
-- Rooted-phone features, Play Store distribution, a claim of "20+ devices".
+- Rooted-phone features, Play Store distribution.
+- Any claim about a scale that was not measured. Device-level results come from real devices. Control-plane scale results come from a simulated fleet and are labelled simulated.
 
 ## Anti-goals (failure even if it "works")
 - A device that overheats, swells, or is drained to zero.
@@ -62,7 +63,7 @@ Device (Homedroid APK)                          Cloud (Vercel + Postgres)
 1. Host sites: portfolio + gateway via Caddy/deploys, Cloudflare Tunnel, custom domain, replicate on 2 devices.
 2. Optional agent pilot in Alpine (check Google terms first).
 3. Quota engine (`QuotaCore`, `Supervisor`, `/api/quota`, dashboard card, i18n, mocks, tests).
-4. Fleet module + Vercel dashboard.
+4. Fleet module + Vercel dashboard, built for N devices (groups, jitter, rollups), with a simulator that fakes N devices.
 5. Scheduling and UX.
 6. Evaluation and paper.
 
@@ -72,8 +73,9 @@ Research questions:
 - RQ2 Latency: p50/p95 of hosted requests under (none, nice, duty-cycle) at 30% and 40%.
 - RQ3 Energy: battery drain and temperature per hour, per mode.
 - RQ4 Availability: uptime over 30+ days under Doze, process killing and user interruption.
-Limits stated in the paper: 4 devices, one owner, one network, hosting workloads only.
-Positioning: a long real deployment with user-governed quotas, not a large-scale study.
+- RQ5 Control-plane scale: heartbeat load, command delivery delay and database growth at N = 10, 100, 1000 and 10000 **simulated** devices.
+Limits stated in the paper: real devices are few and belong to one owner; hosting workloads only; RQ5 is simulated.
+Positioning: user-governed quotas with measured compliance on real devices, plus a control plane shown to scale by simulation. Target venues: alphaXiv/arXiv preprint first, then IEEE and other international conferences. Venue fit (page limits, artifact rules) is checked when the results exist.
 
 ## Risks
 | Risk | Response |
@@ -89,6 +91,13 @@ Positioning: a long real deployment with user-governed quotas, not a large-scale
 File names beyond those above, the exact nice levels, heartbeat JSON schema, database schema, the dashboard's
 visual design, and the test harness details.
 
+## Scaling to N devices **[call]**
+- Load: N devices at a 30 s interval is N/30 requests per second. Devices add random jitter to avoid bursts.
+- The server may lengthen a device's interval (back-pressure) when load is high.
+- Storage: one row per device holds the latest status (upsert). History is kept as rollups (per hour), not raw heartbeats.
+- Commands target a device, a group, or the whole fleet. A device fetches only commands for its id and groups.
+- Each device has its own key. Revoking one key removes one device.
+- Free-tier limits (function calls, database size, connections) are **not verified**. Phase 4 starts by checking them and may change the host.
+
 ## Open questions for the owner
-- Which models and Android versions are the 3 phones and the tablet?
-- Target paper venue (workshop, short paper, or arXiv first)?
+- None blocking. Device models and counts are out of scope for the design; they matter only for the evaluation runs.
