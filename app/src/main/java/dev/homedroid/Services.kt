@@ -4,7 +4,11 @@ import android.content.Context
 import java.io.File
 
 /** A daemon to supervise: its argv, extra environment and, if not the home folder, its working directory. */
-class Spec(val name: String, val command: List<String>, val env: Map<String, String> = emptyMap(), val workdir: File? = null)
+class Spec(
+    val name: String, val command: List<String>, val env: Map<String, String> = emptyMap(), val workdir: File? = null,
+    /** How far the CPU quota may hold this daemon back; the way in (sshd, the web server, tunnels) is never touched. */
+    val throttle: Throttle.Class = Throttle.Class.NICE,
+)
 
 object Services {
     private const val WAIT_FOR_DIR =
@@ -45,7 +49,7 @@ object Services {
             baseEnv = image?.env ?: Alpine.BASE_ENV,
             sysvipc = svc.sysvipc,
         )
-        return Spec("${app.id}-${svc.name}", waitFor(storageDir.takeIf { usesStorage }, command), procEnv)
+        return Spec("${app.id}-${svc.name}", waitFor(storageDir.takeIf { usesStorage }, command), procEnv, throttle = Throttle.Class.DUTY)
     }
 
     fun enabled(ctx: Context, p: Paths, c: Config): List<Spec> = buildList {
@@ -63,6 +67,7 @@ object Services {
                     "-terminal-listen", "127.0.0.1:${Terminal.port(c.sshPort)}",
                 ),
                 mapOf("HOMEDROID_TERMINAL_TOKEN" to Terminal.token),
+                throttle = Throttle.Class.NONE,
             )
         )
         if (c.webEnabled) add(
@@ -70,6 +75,7 @@ object Services {
                 "caddy",
                 listOf(p.exe("caddy"), "run", "--config", p.caddyfile.path, "--adapter", "caddyfile"),
                 CaddyConfigCore.ENV,
+                throttle = Throttle.Class.NONE,
             )
         )
         if (c.tunnelToken.isNotEmpty() && !c.isDisabled("tunnel")) add(
@@ -78,6 +84,7 @@ object Services {
                 "cloudflared",
                 listOf(p.exe("cloudflared"), "tunnel", "--no-autoupdate", "run"),
                 mapOf("TUNNEL_TOKEN" to c.tunnelToken),
+                throttle = Throttle.Class.NONE,
             )
         )
         if (c.tailscaleEnabled) add(Tailscale(p, c).spec())
@@ -93,7 +100,7 @@ object Services {
                 val dir = app.storagePath?.let { c.storageDir(app) }
                 if (app.services.isEmpty()) {
                     val binds = if (dir != null) listOf(dir to app.storagePath!!) else emptyList()
-                    add(Spec(app.id, waitFor(dir, alpine.command(app.run, app.env, binds)), procEnv))
+                    add(Spec(app.id, waitFor(dir, alpine.command(app.run, app.env, binds)), procEnv, throttle = Throttle.Class.DUTY))
                 } else {
                     for (svc in app.services) add(serviceSpec(app, svc, apps, alpine, p, dir, procEnv))
                 }

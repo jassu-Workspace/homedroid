@@ -22,6 +22,12 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
 
     fun start() = daemons.forEach { it.start() }
 
+    /** Holds every daemon back as [mode] says (see [QuotaGovernor]); also remembered for daemons that start later. */
+    fun setMode(mode: QuotaCore.Mode) = daemons.forEach { it.apply(mode) }
+
+    /** CPU ticks used by every daemon's process group now. */
+    fun totalTicks(): Long = daemons.sumOf { it.ticks() }
+
     /** Sends SIGTERM to everything, then SIGKILLs whatever is still alive after a grace period. */
     fun stop() {
         daemons.forEach { it.signalStop() }
@@ -37,7 +43,42 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
         @Volatile private var pgid = 0
         @Volatile private var stopping = false
         @Volatile private var restartRequested = false
+        @Volatile private var mode: QuotaCore.Mode = QuotaCore.Mode.Run()
+        @Volatile private var duty: Throttle.DutyCycle? = null
+        private var priorityWarned = false
         private var thread: Thread? = null
+
+        /** Remembers [m] and applies it to the running process group, if any. A restarted daemon starts in the latest mode. */
+        @Synchronized fun apply(m: QuotaCore.Mode) {
+            mode = m
+            val g = pgid.takeIf { it > 0 } ?: return
+            if (spec.throttle == Throttle.Class.NONE) return
+            when (m) {
+                is QuotaCore.Mode.Run -> { endDuty(); Throttle.resume(g); setNice(g, 0) }
+                is QuotaCore.Mode.Nice -> { endDuty(); Throttle.resume(g); setNice(g, m.level) }
+                is QuotaCore.Mode.Pause -> { endDuty(); Throttle.stop(g) }
+                is QuotaCore.Mode.Duty -> {
+                    setNice(g, 19)
+                    if (spec.throttle != Throttle.Class.DUTY) { endDuty(); Throttle.resume(g) }
+                    else duty?.also { it.runMs = m.runMs; it.stopMs = m.stopMs }
+                        ?: Throttle.DutyCycle(g, m.runMs, m.stopMs).also { duty = it; it.start() }
+                }
+            }
+        }
+
+        fun ticks(): Long = pgid.takeIf { it > 0 }?.let(Throttle::ticksIn) ?: 0L
+
+        private fun setNice(group: Int, level: Int) {
+            if (!Throttle.setNice(group, level) && !priorityWarned) {
+                priorityWarned = true
+                log.add("! Android refused to change this daemon's priority; the CPU cap may not hold")
+            }
+        }
+
+        private fun endDuty() { duty?.end(); duty = null }
+
+        /** A stopped group queues SIGTERM until it continues, so every stop and restart resumes it first. */
+        @Synchronized private fun release() { endDuty(); pgid.takeIf { it > 0 }?.let(Throttle::resume) }
 
         fun start() {
             thread = Thread(::loop, "sv-${spec.name}").apply { isDaemon = true; start() }
@@ -45,6 +86,7 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
 
         fun signalStop() {
             stopping = true
+            release()
             if (!killGroup(SIGTERM)) process?.destroy()
             thread?.interrupt()
         }
@@ -53,6 +95,7 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
         fun restart() {
             restartRequested = true
             log.add("! restart requested")
+            release()
             if (!killGroup(SIGTERM)) process?.destroy()
         }
 
@@ -112,6 +155,7 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
             // setsid either execs in place or (Android 11/12 toybox) forks; see Setsid.
             pgid = Setsid.groupOf(pidOf(p))
             if (stopping) signalStop()
+            apply(mode)
             state = State.RUNNING
             p.outputStream.close()
 
@@ -137,6 +181,7 @@ class Supervisor(private val paths: Paths, specs: List<Spec>) {
             }
             val rc = p.waitFor()
             // Don't leave anything the daemon spawned running into the next attempt.
+            release()
             killGroup(SIGKILL)
             pgid = 0
             return rc

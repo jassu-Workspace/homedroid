@@ -66,7 +66,7 @@ object Setsid {
         if (pid <= 0) return pid
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (true) {
-            resolveGroup(pid, ::readStat, ::listPids)?.let { return it }
+            resolveGroup(pid, ::statOf, ::listPids)?.let { return it }
             if (System.nanoTime() >= deadline) return pid
             try {
                 Thread.sleep(20)
@@ -77,7 +77,8 @@ object Setsid {
         }
     }
 
-    private fun readStat(pid: Int): Stat? = try {
+    /** [parseStat] of /proc/[pid]/stat, or null if the process is gone or is not readable. */
+    fun statOf(pid: Int): Stat? = try {
         parseStat(File("/proc/$pid/stat").readText())
     } catch (_: Exception) {
         null

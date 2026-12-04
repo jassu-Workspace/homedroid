@@ -35,6 +35,7 @@ class Tailscale(private val p: Paths, private val c: Config) {
             ) + proxy,
             mapOf("TS_LOGS_DIR" to File(dir, "logs").path, "XDG_CACHE_HOME" to File(dir, "cache").path,
                 "TS_LOCAL_PORT_MAP" to "53=$DNS_PORT"),
+            throttle = Throttle.Class.NONE,
         )
     }
 
